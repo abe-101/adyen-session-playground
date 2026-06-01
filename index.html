@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Adyen Session Playground</title>
+
+  <!--
+    Standalone, single-file dev tool. Paste a session id + session data produced by your
+    backend's Adyen session creation (POST /sessions), plus a public client key, and the
+    Drop-in renders the card form for that session. On completion the session id and
+    session result are shown at the bottom, ready to hand to your backend.
+
+    Scope: card payments only (the Card component is the only one registered). The session
+    itself — amount, tokenization/zero-auth, allowed methods — is defined server-side when
+    you create it; this page just runs whatever card session you give it.
+
+    Adyen Web v6 ships ES modules only (no UMD/global bundle), so the SDK is loaded as a
+    single-file browser ES module via jsDelivr's +esm bundle; the stylesheet comes
+    straight from the npm package on the same CDN.
+  -->
+  <link
+    rel="stylesheet"
+    href="https://cdn.jsdelivr.net/npm/@adyen/adyen-web@6.37.0/dist/es/adyen.css"
+  />
+
+  <style>
+    :root {
+      --gap: 16px;
+      --border: #d7d7e0;
+      --bg: #f7f7f8;
+      --accent: #0abf53;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      margin: 0;
+      padding: 32px;
+      background: var(--bg);
+      color: #1a1a23;
+      line-height: 1.45;
+    }
+    main { max-width: 720px; margin: 0 auto; }
+    h1 { font-size: 1.4rem; margin: 0 0 4px; }
+    .subtitle { color: #66667a; margin: 0 0 24px; font-size: 0.9rem; }
+    .card {
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 24px;
+      margin-bottom: var(--gap);
+    }
+    label { display: block; font-weight: 600; font-size: 0.85rem; margin: 0 0 4px; }
+    .field { margin-bottom: var(--gap); }
+    input, textarea, select {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 0.9rem;
+      font-family: inherit;
+    }
+    textarea { resize: vertical; min-height: 90px; font-family: ui-monospace, monospace; }
+    button {
+      background: var(--accent);
+      color: #fff;
+      border: 0;
+      border-radius: 6px;
+      padding: 12px 20px;
+      font-size: 0.95rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .hint { color: #66667a; font-size: 0.78rem; margin: 4px 0 0; }
+    #dropin-container { margin-top: var(--gap); }
+    pre {
+      background: #1a1a23;
+      color: #e8e8ef;
+      padding: 16px;
+      border-radius: 6px;
+      overflow-x: auto;
+      font-size: 0.82rem;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .status { font-size: 0.85rem; padding: 10px 12px; border-radius: 6px; margin-top: var(--gap); }
+    .status.error { background: #fdecec; color: #b3261e; }
+    .status.ok { background: #e7f7ee; color: #08753a; }
+    .status.info { background: #eef0fb; color: #3a3a8a; }
+    .row { display: flex; gap: var(--gap); }
+    .row > * { flex: 1; }
+    h2 { font-size: 1rem; margin: 0 0 12px; }
+    .copy-row { display: flex; gap: 8px; align-items: flex-start; }
+    .copy-row input, .copy-row textarea {
+      font-family: ui-monospace, monospace;
+      background: #fafafc;
+    }
+    .copy-row textarea { resize: vertical; }
+    .copy-btn {
+      flex: 0 0 auto;
+      padding: 10px 16px;
+      background: #1a1a23;
+    }
+    .copy-btn.copied { background: var(--accent); }
+    code { font-family: ui-monospace, monospace; font-size: 0.85em; }
+    #out-result-code { font-weight: 600; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Adyen Session Playground</h1>
+    <p class="subtitle">
+      Paste a backend-generated session, add your public Adyen client key, and run it
+      through the Drop-in card form. The session id and session result come back below,
+      ready for your backend. Card payments only; your Adyen API key never touches this page.
+    </p>
+
+    <form class="card" id="init-form">
+      <div class="field">
+        <label for="session-id">Session ID</label>
+        <input id="session-id" name="session-id" type="text" placeholder="CSxxxxxxxxxxxxxxx" required />
+      </div>
+
+      <div class="field">
+        <label for="session-data">Session Data</label>
+        <textarea id="session-data" name="session-data" placeholder="Long opaque sessionData blob…" required></textarea>
+      </div>
+
+      <div class="field">
+        <label for="client-key">Client Key</label>
+        <input id="client-key" name="client-key" type="text" placeholder="test_XXXXXXXXXXXX" required />
+        <p class="hint">Public client key — safe in the browser.</p>
+      </div>
+
+      <div class="row">
+        <div class="field">
+          <label for="environment">Environment</label>
+          <select id="environment" name="environment">
+            <option value="test" selected>test</option>
+            <option value="live">live</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="country-code">Country Code</label>
+          <input id="country-code" name="country-code" type="text" placeholder="GB" value="GB" required />
+          <p class="hint">ISO 3166-1 alpha-2 (e.g. GB, US, AU).</p>
+        </div>
+      </div>
+
+      <button type="submit" id="init-btn">Initialize</button>
+    </form>
+
+    <div class="card">
+      <h2>Drop-in</h2>
+      <div id="dropin-container"></div>
+      <div id="status" class="status info" style="display:none"></div>
+    </div>
+
+    <div class="card" id="result-card" style="display:none">
+      <h2>Result</h2>
+      <p class="hint" style="margin-top:0">
+        Pass these to your backend's <code>GET /sessions/{id}?sessionResult={sessionResult}</code> call.
+      </p>
+
+      <div class="field">
+        <label for="out-session-id">Session ID</label>
+        <div class="copy-row">
+          <input id="out-session-id" type="text" readonly />
+          <button type="button" class="copy-btn" data-copy-target="out-session-id">Copy</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="out-session-result">Session Result</label>
+        <div class="copy-row">
+          <textarea id="out-session-result" rows="3" readonly></textarea>
+          <button type="button" class="copy-btn" data-copy-target="out-session-result">Copy</button>
+        </div>
+      </div>
+
+      <div class="field" style="margin-bottom:0">
+        <label>Result code</label>
+        <span id="out-result-code"></span>
+      </div>
+
+      <details style="margin-top:var(--gap)">
+        <summary class="hint" style="cursor:pointer">Raw response</summary>
+        <pre id="result-output"></pre>
+      </details>
+    </div>
+  </main>
+
+  <script type="module">
+    // jsDelivr's +esm endpoint serves the whole package bundled into one file (deps
+    // inlined). esm.sh instead code-splits into hundreds of sub-module URLs, whose
+    // sub-fetches fail CORS in the browser — so use the single-file bundle here.
+    import { AdyenCheckout, Dropin, Card } from "https://cdn.jsdelivr.net/npm/@adyen/adyen-web@6.37.0/+esm";
+
+    const form = document.getElementById("init-form");
+    const initBtn = document.getElementById("init-btn");
+    const container = document.getElementById("dropin-container");
+    const statusEl = document.getElementById("status");
+    const resultCard = document.getElementById("result-card");
+    const resultOutput = document.getElementById("result-output");
+    const outSessionId = document.getElementById("out-session-id");
+    const outSessionResult = document.getElementById("out-session-result");
+    const outResultCode = document.getElementById("out-result-code");
+
+    let currentDropin = null;
+
+    const sessionIdInput = document.getElementById("session-id");
+    const sessionDataInput = document.getElementById("session-data");
+    const clientKeyInput = document.getElementById("client-key");
+    const envInput = document.getElementById("environment");
+    const countryCodeInput = document.getElementById("country-code");
+
+    // Prefill from URL params, e.g. ?session-id=…&session-data=…&client-key=…&environment=test&country-code=GB
+    // Field names match the inputs' name attributes. Beyond URL prefill, values also
+    // survive a plain refresh via the browser's built-in form restoration.
+    const params = new URLSearchParams(window.location.search);
+    for (const input of [sessionIdInput, sessionDataInput, clientKeyInput, envInput, countryCodeInput]) {
+      const value = params.get(input.name);
+      if (value !== null) input.value = value;
+    }
+
+    // The session id/data are single-use, so they're cleared once a card is collected
+    // successfully.
+    function clearSessionFields() {
+      sessionIdInput.value = "";
+      sessionDataInput.value = "";
+    }
+
+    function setStatus(kind, message) {
+      statusEl.style.display = "block";
+      statusEl.className = `status ${kind}`;
+      statusEl.textContent = message;
+    }
+
+    function showResult(payload) {
+      resultCard.style.display = "block";
+      outSessionId.value = payload.sessionId ?? "";
+      outSessionResult.value = payload.sessionResult ?? "";
+      outResultCode.textContent = payload.resultCode ?? payload.error ?? "—";
+      resultOutput.textContent = JSON.stringify(payload, null, 2);
+    }
+
+    // Copy buttons next to each output field write the field's value to the clipboard
+    // and flash "Copied" briefly.
+    for (const btn of document.querySelectorAll(".copy-btn")) {
+      btn.addEventListener("click", async () => {
+        const target = document.getElementById(btn.dataset.copyTarget);
+        try {
+          await navigator.clipboard.writeText(target.value);
+        } catch (_) {
+          // Fallback for non-secure contexts where the Clipboard API is unavailable.
+          target.select();
+          document.execCommand("copy");
+        }
+        const original = btn.textContent;
+        btn.textContent = "Copied";
+        btn.classList.add("copied");
+        setTimeout(() => {
+          btn.textContent = original;
+          btn.classList.remove("copied");
+        }, 1200);
+      });
+    }
+
+    // Adyen delivers both resultCode and sessionResult on the callback result. The
+    // sessionResult falls back to checkout.session.sessionResult if absent. These two
+    // values (session id + session result) are what the backend uses to query the
+    // session's outcome via GET /sessions/{id}?sessionResult=…
+    function summarise(sessionId, checkout, result) {
+      return {
+        sessionId,
+        sessionResult: result?.sessionResult ?? checkout?.session?.sessionResult ?? null,
+        resultCode: result?.resultCode ?? null,
+        raw: result ?? null,
+      };
+    }
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      initBtn.disabled = true;
+      resultCard.style.display = "none";
+
+      const sessionId = sessionIdInput.value.trim();
+      const sessionData = sessionDataInput.value.trim();
+      const clientKey = clientKeyInput.value.trim();
+      const environment = envInput.value;
+      const countryCode = countryCodeInput.value.trim().toUpperCase();
+
+      // Reusable across submits: tear down any previously mounted Drop-in first.
+      if (currentDropin) {
+        try { currentDropin.unmount(); } catch (_) { /* already gone */ }
+        currentDropin = null;
+      }
+      container.innerHTML = "";
+
+      try {
+        setStatus("info", "Initializing Adyen Drop-in…");
+
+        const checkout = await AdyenCheckout({
+          session: { id: sessionId, sessionData },
+          clientKey,
+          environment,
+          countryCode,
+          onPaymentCompleted: (result) => {
+            setStatus("ok", `Payment completed: ${result?.resultCode ?? "done"}`);
+            showResult(summarise(sessionId, checkout, result));
+            clearSessionFields();
+          },
+          onPaymentFailed: (result) => {
+            setStatus("error", `Payment failed: ${result?.resultCode ?? "failed"}`);
+            showResult(summarise(sessionId, checkout, result));
+          },
+          onError: (error) => {
+            setStatus("error", `Error: ${error?.message ?? error}`);
+            showResult({ sessionId, error: error?.message ?? String(error), name: error?.name });
+          },
+        });
+
+        // v6 no longer auto-bundles payment method components into the Drop-in — each
+        // one must be registered explicitly. We only collect cards ('scheme'), so just
+        // pass Card.
+        currentDropin = new Dropin(checkout, {
+          paymentMethodComponents: [Card],
+        }).mount(container);
+        setStatus("info", "Drop-in ready — enter card details and submit.");
+      } catch (error) {
+        setStatus("error", `Failed to initialize: ${error?.message ?? error}`);
+        showResult({ sessionId, error: error?.message ?? String(error) });
+      } finally {
+        initBtn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
